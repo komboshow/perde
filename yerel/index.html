@@ -124,6 +124,10 @@ dt{color:var(--ink);font-weight:600}dd{margin:0}
 .card.on .pic{outline:3px solid var(--brass)}
 @media(max-width:640px){#big{width:64px;height:64px}#disk{margin-left:0;flex-basis:100%}}
 @media(prefers-reduced-motion:reduce){#spin{animation-duration:4s}}
+#quality{height:44px;border:0;border-radius:8px;background:none;padding:0 6px;font-weight:600}
+#quality:hover{background:#45141d}
+#quality option{background:var(--deep)}
+@media(max-width:640px){.gap+#quality{margin-right:4px}}
 </style>
 </head>
 <body>
@@ -131,7 +135,7 @@ dt{color:var(--ink);font-weight:600}dd{margin:0}
   <h1>Perde</h1>
   <form id="form">
     <input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="YouTube linki" placeholder="YouTube linkini yapıştır">
-    <button class="go">Getir</button>
+    <button class="go">İzle</button>
   </form>
 </header>
 
@@ -154,6 +158,7 @@ dt{color:var(--ink);font-weight:600}dd{margin:0}
         <input id="vol" type="range" min="0" max="100" step="1" value="100" aria-label="Ses düzeyi">
         <span id="time">0:00 / 0:00</span>
         <span class="gap"></span>
+        <select id="quality" aria-label="Görüntü kalitesi" title="Görüntü kalitesi" hidden></select>
         <select id="rate" aria-label="Oynatma hızı" title="Oynatma hızı (&lt; ve &gt;)"></select>
         <button type="button" id="cc" aria-pressed="false" aria-label="Altyazı" title="Altyazı (C)"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm1 6v2h5v-2zm7 0v2h7v-2zm-7 4v2h9v-2zm11 0v2h3v-2z"/></svg></button>
         <button type="button" id="loop" aria-pressed="false" aria-label="Tekrar tekrar oynat" title="Tekrar tekrar oynat"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
@@ -162,14 +167,14 @@ dt{color:var(--ink);font-weight:600}dd{margin:0}
       </div>
     </fieldset>
   </div>
-  <div id="now"><p id="title" hidden></p><p id="msg" role="status"></p><button type="button" class="text" id="act" hidden></button></div>
+  <div id="now"><p id="title" hidden></p><button type="button" class="text" id="keep" hidden>Bilgisayara indir</button><p id="msg" role="status"></p><button type="button" class="text" id="act" hidden></button></div>
   <ul id="jobs" aria-label="İndirmeler"></ul>
 </main>
 
 <section id="lib">
   <div class="wrap">
     <div class="head"><h2>Videolarım</h2><button type="button" class="text" id="folder">Klasörü aç</button><span id="disk"></span></div>
-    <p id="empty">Getirdiğin videolar burada durur. İnternet olmadan da izleyebilirsin.</p>
+    <p id="empty">İzlediğin videolar burada birikir ve kaldığın yerden devam eder. Bilgisayara indirdiklerin internet olmadan da açılır.</p>
     <ul id="list"></ul>
     <details><summary>Klavye kısayolları</summary>
       <dl><dt>Boşluk, K</dt><dd>Oynat veya duraklat</dd><dt>← →</dt><dd>5 saniye geri, ileri</dd><dt>J, L</dt><dd>10 saniye geri, ileri</dd><dt>↑ ↓</dt><dd>Ses</dd><dt>M</dt><dd>Sesi aç veya kapat</dd><dt>&lt; &gt;</dt><dd>Yavaşlat, hızlandır</dd><dt>0–9</dt><dd>Videonun yüzde 0–90'ına atla</dd><dt>C</dt><dd>Altyazı</dd><dt>P</dt><dd>Küçük pencere</dd><dt>F, çift tık</dt><dd>Tam ekran</dd></dl>
@@ -190,7 +195,7 @@ const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 /* ---- tercihler ve kaldığı yer: bu tarayıcıda ---- */
 const KEY = 'perde.yerel.v1';
-let pref = { vol: 100, rate: 1, cc: false, pos: {} };
+let pref = { vol: 100, rate: 1, cc: false, pos: {}, at: {}, seen: [], q: 1080 };
 try { pref = { ...pref, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(pref)); } catch {} };
 
@@ -237,6 +242,8 @@ $('act').onclick = () => { const f = action; say(); f && f(); };
 
 /* ---- programla konuşma ---- */
 let videos = [], jobs = [], cur = null, wanted = null, poll, lost = false;
+const HINT = 'Linki yapıştır, perde açılsın';
+const poster = x => x.size ? `/veri/${x.id}.jpg` : `https://i.ytimg.com/vi/${x.id}/mqdefault.jpg`;
 const gone = new Map();                     // silinmeyi bekleyenler
 async function call(path, body) {
   const r = await fetch(path, body ? { method: 'POST', headers: { 'X-Perde': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -251,7 +258,7 @@ async function refresh(data) {
     if (lost) { lost = false; say(); }
     videos = data.videos; jobs = data.jobs;
     $('disk').textContent = `Diskte ${mb(data.free)} boş`;
-    drawJobs(); drawList();
+    drawJobs(); drawList(); draw();
     const hit = wanted && videos.find(x => x.id === wanted.id);
     if (hit) {
       const w = wanted; wanted = null;
@@ -303,21 +310,186 @@ function drawJobs() {
   have.forEach(li => li.remove());
 }
 
+/* ---- doğrudan izleme: görüntü ve sesi parça parça alıp oynatıcıya verir ---- */
+const nap = ms => new Promise(ok => setTimeout(ok, ms));
+async function part(url, a, b, signal) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url, { headers: { Range: `bytes=${a}-${b}` }, signal });
+      if (r.status !== 206) throw Error(r.status === 502 ? await r.text() : 'Video alınamadı.');
+      return await r.arrayBuffer();
+    } catch (e) {
+      if (signal.aborted || i >= 3) throw e;
+      await nap(700 * 2 ** i);
+    }
+  }
+}
+/* Dosyanın başındaki dizin: hangi saniye, hangi baytlarda */
+function readIndex(buf) {
+  const d = new DataView(buf);
+  for (let o = 0; o + 8 <= buf.byteLength;) {
+    const size = d.getUint32(o), type = String.fromCharCode(...new Uint8Array(buf, o + 4, 4));
+    if (size < 8) break;
+    if (type === 'sidx') {
+      if (o + size > buf.byteLength) return { need: o + size };
+      const v1 = d.getUint8(o + 8) === 1, scale = d.getUint32(o + 16), big = x => Number(d.getBigUint64(x));
+      let t = v1 ? big(o + 20) : d.getUint32(o + 20), at = o + size + (v1 ? big(o + 28) : d.getUint32(o + 24)), p = o + (v1 ? 36 : 28);
+      const list = [], n = d.getUint16(p + 2);
+      p += 4;
+      for (let i = 0; i < n; i++, p += 12) {
+        const ref = d.getUint32(p), len = ref & 0x7fffffff, span = d.getUint32(p + 4);
+        if (ref >>> 31) throw Error('dizin');
+        list.push({ s: t / scale, e: (t + span) / scale, a: at, b: at + len - 1 });
+        t += span; at += len;
+      }
+      return { init: buf.slice(0, o), list };
+    }
+    o += size;
+  }
+  throw Error('dizin');
+}
+class Stream {
+  constructor(tracks, fail) {
+    this.fail = fail; this.stop = new AbortController(); this.ms = new MediaSource();
+    this.url = URL.createObjectURL(this.ms);
+    this.ms.addEventListener('sourceopen', () => this.start(tracks).catch(e => this.broke(e)), { once: true });
+    this.seek = () => this.tracks && this.tracks.forEach(t => { t.last = -1; t.job && t.job.abort(); });
+    v.addEventListener('seeking', this.seek);
+  }
+  get dead() { return this.stop.signal.aborted; }
+  broke(e) { if (!this.dead) { this.kill(); this.fail(e); } }
+  kill() { this.stop.abort(); this.seek(); v.removeEventListener('seeking', this.seek); URL.revokeObjectURL(this.url); }
+  async start(tracks) {
+    const ready = await Promise.all(tracks.map(async t => {
+      let buf = await part(t.url, 0, 65535, this.stop.signal), x = readIndex(buf);
+      if (x.need) x = readIndex(await part(t.url, 0, x.need - 1, this.stop.signal));
+      return { ...t, ...x, last: -1, done: false };
+    }));
+    if (this.dead) return;
+    this.ms.duration = Math.max(...ready.map(t => t.list.at(-1).e));
+    ready.forEach(t => { t.sb = this.ms.addSourceBuffer(t.mime); });
+    this.tracks = ready;
+    await Promise.all(ready.map(t => this.feed(t)));
+  }
+  run(t, f) {
+    return new Promise((ok, no) => {
+      const end = () => { t.sb.removeEventListener('updateend', end); ok(); };
+      t.sb.addEventListener('updateend', end);
+      try { f(); } catch (e) { t.sb.removeEventListener('updateend', end); no(e); }
+    });
+  }
+  async put(t, data) {
+    for (let i = 0; !this.dead; i++) {
+      try { return await this.run(t, () => t.sb.appendBuffer(data)); }
+      catch (e) {
+        if (e.name !== 'QuotaExceededError' || i > 40) throw e;
+        if (v.currentTime > 12) await this.run(t, () => t.sb.remove(0, v.currentTime - 10));
+        await nap(500);
+      }
+    }
+  }
+  async feed(t) {
+    await this.put(t, t.init);
+    while (!this.dead) {
+      const now = v.currentTime, b = t.sb.buffered;
+      let to = now;
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= now + .3 && b.end(i) > to) to = b.end(i);
+      let n = t.list.findIndex(x => x.e > to + .1);
+      if (n >= 0 && n === t.last) n = n + 1 < t.list.length ? n + 1 : -1;   // aynı parçayı yeniden isteme
+      t.done = n < 0;
+      if (t.done || to - now > 50) {
+        if (this.tracks.every(x => x.done && !x.sb.updating) && this.ms.readyState === 'open') this.ms.endOfStream();
+        if (b.length && b.start(0) < now - 90) await this.run(t, () => t.sb.remove(0, now - 45));
+        await nap(250);
+        continue;
+      }
+      t.job = new AbortController();
+      const x = t.list[n], job = t.job;
+      let data;
+      try { data = await part(t.url, x.a, x.b, job.signal); }
+      catch (e) { if (job.signal.aborted) continue; throw e; }
+      if (this.dead) return;
+      if (job.signal.aborted) continue;
+      await this.put(t, data);
+      if (!job.signal.aborted) t.last = n;
+    }
+  }
+}
+
 /* ---- video açma ---- */
+let engine = null, turn = 0;
+const halt = () => { if (engine) { engine.kill(); engine = null; } };
+const canPlay = (kind, codec) => 'MediaSource' in window && MediaSource.isTypeSupported(`${kind}/mp4; codecs="${codec}"`);
+function play() {                            // cur.q kalitesinde akışı kurar
+  const x = cur, base = `/akis/${x.id}/`, pic = x.video.find(f => f.q === x.q);
+  halt();
+  engine = new Stream([
+    { url: base + x.q, mime: `video/mp4; codecs="${pic.codec}"` },
+    { url: base + 'a', mime: `audio/mp4; codecs="${x.audio}"` }
+  ], e => { if (cur === x) say(`Video oynatılamadı. ${/^(Failed|NetworkError|dizin)/.test(e.message) ? '' : e.message}`.trim(), { bad: true, btn: 'İndirip izle', run: () => grab(x.id, v.currentTime) }); });
+  v.src = engine.url;
+}
+function grab(id, t = 0) { wanted = { id, t: Math.floor(t) }; send('/api/get', { id }); }
+async function stream(id, t = 0, auto = true) {
+  const mine = ++turn;
+  remember(); close();
+  $('hint').textContent = 'Video hazırlanıyor…';
+  let x;
+  try { x = await call('/api/open', { id }); }
+  catch (e) {
+    if (mine !== turn) return;
+    $('hint').textContent = HINT;
+    return e instanceof TypeError ? refresh() : say(e.message, { bad: true });
+  }
+  if (mine !== turn) return;
+  $('hint').textContent = HINT;
+  x.video = (x.video || []).filter(f => canPlay('video', f.codec));
+  if (x.download || !x.video.length || !canPlay('audio', x.audio)) {
+    say('Bu video doğrudan açılamıyor; önce indiriliyor.');
+    return grab(id, t);
+  }
+  x.q = (x.video.filter(f => f.q <= pref.q).at(-1) || x.video[0]).q;
+  pref.seen = [{ id, title: x.title, dur: x.dur }, ...pref.seen.filter(y => y.id !== id)].slice(0, 40);
+  show(x, t, auto);
+}
+$('quality').onchange = e => {
+  const t = v.currentTime, go = !v.paused;
+  cur.q = pref.q = +e.target.value; save(); e.target.blur();
+  play(); v.playbackRate = pref.rate; v.currentTime = t; captions();
+  if (go) v.play().catch(() => {});
+};
+$('keep').onclick = () => { send('/api/get', { id: cur.id }); };
+
 function open(id, t = 0, auto = true) {
   const item = videos.find(x => x.id === id);
   if (!item) return;
-  remember();
+  turn++;
+  remember(); halt();
+  $('hint').textContent = HINT;
+  show(item, t, auto);
+}
+function show(item, t, auto) {
+  const id = item.id;
   cur = item;
+  pref.at[id] = Date.now(); save();
   const old = pref.pos[id];
   let resumed = false;
   if (!t && old > 10 && old < item.dur - 15) { t = old; resumed = true; }
   v.replaceChildren(...item.subs.map(l => {
     const k = document.createElement('track');
-    k.kind = 'subtitles'; k.srclang = l; k.label = (l === 'tr' ? 'Türkçe' : 'İngilizce') + (item.auto.includes(l) ? ' (otomatik, hatalı olabilir)' : ''); k.src = `/veri/${id}.${l}.vtt`;
+    k.kind = 'subtitles'; k.srclang = l; k.label = (l === 'tr' ? 'Türkçe' : 'İngilizce') + (item.auto.includes(l) ? ' (otomatik, hatalı olabilir)' : ''); k.src = item.video ? `/akis/${id}/${l}.vtt` : `/veri/${id}.${l}.vtt`;
+    k.onerror = () => {                      // YouTube bazen otomatik çeviriyi vermiyor
+      if (cur !== item) return;
+      const name = k.label.split(' ')[0];
+      k.remove();
+      const next = captions();
+      say(next ? `${name} altyazı alınamadı, ${next.label.split(' ')[0]} gösteriliyor.` : `${name} altyazı alınamadı.`, { ms: 6000 });
+    };
     return k;
   }));
-  v.src = `/video/${id}`;
+  if (item.video) play(); else v.src = `/video/${id}`;
+  $('quality').hidden = !item.video;
+  if (item.video) $('quality').replaceChildren(...item.video.map(f => new Option(f.q + 'p', f.q, false, f.q === item.q)).reverse());
   v.defaultPlaybackRate = v.playbackRate = pref.rate;
   if (t) v.currentTime = t;
   captions();
@@ -325,7 +497,7 @@ function open(id, t = 0, auto = true) {
   $('bar').disabled = false;
   $('title').hidden = false; $('title').textContent = item.title;
   document.title = item.title + ' · Perde';
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: item.title, artist: item.channel, artwork: [{ src: `/veri/${id}.jpg` }] });
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: item.title, artist: item.channel, artwork: [{ src: poster(item) }] });
   say();
   if (resumed) say(`${fmt(t)} dakikasından devam ediyor.`, { btn: 'Baştan başlat', ms: 12000, run: () => { v.currentTime = 0; v.play(); } });
   history.replaceState(null, '', '#' + id);
@@ -334,12 +506,14 @@ function open(id, t = 0, auto = true) {
   scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
 }
 function close() {
+  halt();
   cur = null;
+  $('quality').hidden = $('keep').hidden = true;
   if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   v.removeAttribute('src'); v.replaceChildren(); v.load();
   $('stage').classList.remove('open'); $('bar').disabled = true; $('title').hidden = true;
   document.title = 'Perde'; history.replaceState(null, '', location.pathname);
-  draw();
+  draw(); drawList();
 }
 function remember() {
   if (!cur || !v.duration || gone.has(cur.id)) return;
@@ -368,15 +542,17 @@ function draw() {
   $('seek').style.setProperty('--b', (d ? b / d * 100 : 0) + '%');
   $('seek').setAttribute('aria-valuetext', fmt(t));
   $('time').textContent = `${fmt(t)} / ${fmt(d)}`;
+  $('keep').hidden = !cur || !cur.video || videos.some(x => x.id === cur.id) || jobs.some(j => j.id === cur.id);
   $('big').hidden = !cur || !v.paused || v.seeking;
   $('spin').hidden = !cur || v.paused || v.readyState > 2;
   $('loop').setAttribute('aria-pressed', v.loop);
   $('cc').setAttribute('aria-pressed', pref.cc);
 }
 function drawList() {
-  const shown = videos.filter(x => !gone.has(x.id));
+  const when = x => pref.at[x.id] || (x.added || 0) * 1000;
+  const shown = [...videos, ...pref.seen.filter(x => !videos.some(y => y.id === x.id))].filter(x => !gone.has(x.id)).sort((a, b) => when(b) - when(a));
   $('empty').hidden = shown.length > 0;
-  const sig = JSON.stringify([shown.map(x => [x.id, pref.pos[x.id]]), cur && cur.id]);
+  const sig = JSON.stringify([shown.map(x => [x.id, pref.pos[x.id], x.size]), cur && cur.id]);
   if ($('list').dataset.sig === sig) return;
   $('list').dataset.sig = sig;
   $('list').replaceChildren(...shown.map(x => {
@@ -384,12 +560,12 @@ function drawList() {
       img = new Image(), b = document.createElement('b'), sm = document.createElement('small'), del = document.createElement('button'), s = document.createElement('span');
     const p = pref.pos[x.id] || 0;
     a.className = 'card' + (cur && cur.id === x.id ? ' on' : ''); a.href = '#' + x.id;
-    a.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); open(x.id); };
-    pic.className = 'pic'; img.alt = ''; img.loading = 'lazy'; img.src = `/veri/${x.id}.jpg`; img.onerror = () => img.remove();
+    a.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); x.size ? open(x.id) : stream(x.id); };
+    pic.className = 'pic'; img.alt = ''; img.loading = 'lazy'; img.src = poster(x); img.onerror = () => img.remove();
     pic.append(img);
     if (p) { const i = document.createElement('i'); i.style.width = (p < 0 ? 100 : Math.min(100, p / (x.dur || 1) * 100)) + '%'; pic.append(i); }
     b.textContent = x.title;
-    sm.textContent = [p < 0 ? 'Bitti' : p ? `${fmt(p)} / ${fmt(x.dur)}` : fmt(x.dur), mb(x.size)].join(' · ');
+    sm.textContent = [p < 0 ? 'Bitti' : p ? `${fmt(p)} / ${fmt(x.dur)}` : fmt(x.dur), x.size ? 'İndirildi, ' + mb(x.size) : 'İnternetten'].join(' · ');
     a.append(pic, b, sm);
     del.type = 'button'; del.className = 'del'; del.setAttribute('aria-label', 'Sil: ' + x.title); s.textContent = '×'; del.append(s);
     del.onclick = () => remove(x);
@@ -401,13 +577,13 @@ function drawList() {
 function remove(x) {
   if (cur && cur.id === x.id) { remember(); close(); }
   gone.set(x.id, setTimeout(async () => {
-    await send('/api/delete', { id: x.id });
+    if (x.size) await send('/api/delete', { id: x.id });
     gone.delete(x.id);
-    if (!videos.some(y => y.id === x.id)) { delete pref.pos[x.id]; save(); }
+    if (!videos.some(y => y.id === x.id)) { delete pref.pos[x.id]; delete pref.at[x.id]; pref.seen = pref.seen.filter(y => y.id !== x.id); save(); }
     drawList();
   }, 8000));
   drawList();
-  say(`“${x.title}” siliniyor.`, { btn: 'Geri al', ms: 7500, run: () => { clearTimeout(gone.get(x.id)); gone.delete(x.id); drawList(); } });
+  say(x.size ? `“${x.title}” siliniyor.` : `“${x.title}” listeden kaldırıldı.`, { btn: 'Geri al', ms: 7500, run: () => { clearTimeout(gone.get(x.id)); gone.delete(x.id); drawList(); } });
   $('now').scrollIntoView({ block: 'nearest' });
 }
 
@@ -421,9 +597,10 @@ const step = n => { const r = RATES[RATES.indexOf(pref.rate) + n]; if (r) rate(r
 function captions() {
   const list = [...v.textTracks].filter(t => [...v.querySelectorAll('track')].some(k => k.track === t));
   const best = list.find(t => t.language === 'tr') || list[0];
-  list.forEach(t => { t.mode = pref.cc && t === best ? 'showing' : 'disabled'; });
+  list.forEach(t => { const mode = pref.cc && t === best ? 'showing' : 'disabled'; if (t.mode !== mode) t.mode = mode; });
   return best;
 }
+v.textTracks.addEventListener('change', () => captions());   // tarayıcı kendiliğinden ikinci altyazı açmasın
 const toggleCC = () => {
   if (!cur) return;
   pref.cc = !pref.cc; save();
@@ -481,6 +658,7 @@ v.addEventListener('pause', () => { remember(); drawList(); });
 v.addEventListener('ended', () => { remember(); drawList(); });
 v.addEventListener('error', async () => {
   if (!cur || !v.getAttribute('src')) return;
+  if (cur.video) { if (engine) engine.broke(Error('')); return; }
   const x = cur;
   await refresh();
   if (lost || cur !== x) return;
@@ -514,12 +692,9 @@ async function submit(text) {
   $('link').value = ''; $('link').blur();
   say();
   await refresh();
-  if (videos.some(x => x.id === p.id)) {
-    if (gone.has(p.id)) { clearTimeout(gone.get(p.id)); gone.delete(p.id); }
-    return open(p.id, p.t);
-  }
-  wanted = p;
-  send('/api/get', { id: p.id });
+  if (lost) return;
+  if (gone.has(p.id)) { clearTimeout(gone.get(p.id)); gone.delete(p.id); }
+  videos.some(x => x.id === p.id) ? open(p.id, p.t) : stream(p.id, p.t);
 }
 $('form').onsubmit = e => { e.preventDefault(); submit($('link').value); };
 document.addEventListener('paste', e => {
@@ -530,7 +705,7 @@ setInterval(() => { if (!v.paused) remember(); }, 5000);
 addEventListener('pagehide', remember);
 
 draw();
-refresh().then(() => { const id = location.hash.slice(1); if (!cur && videos.some(x => x.id === id)) open(id, 0, false); });
+refresh().then(() => { const id = location.hash.slice(1); if (cur || lost || !/^[\w-]{11}$/.test(id)) return; videos.some(x => x.id === id) ? open(id, 0, false) : stream(id, 0, false); });
 }
 </script>
 </body>

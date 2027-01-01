@@ -7,7 +7,8 @@ YouTube linkini yapıştır, perde açılsın. İki sürümü var:
 | Nerede | [komboshow.github.io/perde](https://komboshow.github.io/perde/) | `yerel` klasörü |
 | Kurulum | Yok | Windows, Python ve Node.js gerekir |
 | Oynatıcı | YouTube'un oynatıcısı, kendi düğmelerimiz | Tamamen kendi oynatıcımız |
-| İnternetsiz izleme | Yok | Var, video bilgisayara iner |
+| Görüntü kalitesi | YouTube seçer | Sen seçersin, 144p'den 4K'ya |
+| İnternetsiz izleme | Yok | Var, istersen videoyu bilgisayara indirirsin |
 
 ## Yerel sürümü kurmak
 
@@ -15,7 +16,7 @@ YouTube linkini yapıştır, perde açılsın. İki sürümü var:
 2. Bu sayfada **Code → Download ZIP** ile indir ve klasöre çıkar.
 3. `yerel` klasöründeki `Perde.bat` dosyasına çift tıkla. İlk açılışta gerekli araçları (yaklaşık 42 MB) kendisi indirir.
 
-Siyah pencere açık kaldığı sürece çalışır. Videolar `yerel/Videolar` klasörüne iner. İndirme bir gün durursa Perde'yi kapatıp `Guncelle.bat` dosyasını çalıştır.
+Siyah pencere açık kaldığı sürece çalışır. Linki yapıştırınca video indirilmeden, doğrudan başlar. "Bilgisayara indir" dersen `yerel/Videolar` klasörüne kaydedilir. Videolar bir gün açılmazsa Perde'yi kapatıp `Guncelle.bat` dosyasını çalıştır.
 
 Program yalnızca kendi bilgisayarından erişilir. Arka planda [yt-dlp](https://github.com/yt-dlp/yt-dlp) ve [ffmpeg](https://ffmpeg.org/) kullanır.
 

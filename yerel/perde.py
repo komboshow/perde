@@ -1,6 +1,6 @@
-"""Perde: YouTube videosunu bu bilgisayara çeker, kendi oynatıcısında açar.
+"""Perde: YouTube videosunu kendi oynatıcısında açar; istenirse bu bilgisayara indirir.
 Yalnızca bu bilgisayardan erişilir (127.0.0.1)."""
-import json, os, queue, re, shutil, sys, threading, time, urllib.request, webbrowser
+import json, os, queue, re, shutil, sys, threading, time, urllib.error, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -18,6 +18,7 @@ PORTS = range(8777, 8787)
 ID = re.compile(r'[\w-]{11}', re.ASCII)
 lock = threading.RLock()
 jobs, todo = {}, queue.Queue()
+streams, opening = {}, {}     # doğrudan izlenen videolar
 
 
 class Problem(Exception):
@@ -70,7 +71,7 @@ def explain(err):
     for key, message in ERRORS:
         if key in text.lower():
             return message
-    return 'Video indirilemedi. Guncelle dosyasını çalıştırıp yeniden dene. Ayrıntı: ' + text[:200]
+    return 'Video alınamadı. Guncelle dosyasını çalıştırıp yeniden dene. Ayrıntı: ' + text[:200]
 
 
 class Quiet:
@@ -90,6 +91,88 @@ def pick_subs(info):
             if vtt and lang not in found:
                 found[lang] = (vtt['url'], bool(auto))
     return found
+
+
+def clean_vtt(data):
+    """Otomatik altyazıyı sola yapıştıran konum ayarlarını atar."""
+    return re.sub(rb'(?m)^([\d:.]+ --> [\d:.]+)[^\r\n]*', rb'\1', data)
+
+
+NOT_YET = 'Canlı yayın sürerken açılamaz. Bitince yeniden dene.'
+LIVE = ('is_live', 'is_upcoming', 'post_live')
+
+
+# ---------- doğrudan izleme ----------
+def choose(formats):
+    """Tarayıcının parça parça oynatabildiği görüntüler (kaliteye göre) ve en uygun ses."""
+    video, sound = {}, []
+    for f in formats:
+        if f.get('protocol') != 'https' or not f.get('url') or not f.get('filesize'):
+            continue
+        codec = f.get('vcodec') or 'none'
+        if f.get('container') == 'mp4_dash' and codec.startswith(('avc1', 'av01')) and f.get('dynamic_range') in (None, 'SDR'):
+            note = re.match(r'(\d+)p', f.get('format_note') or '')
+            label = int(note[1]) if note else min(f.get('width') or 0, f.get('height') or 0)
+            best = video.get(label)
+            rank = (codec.startswith('avc1'), f.get('tbr') or 0)
+            if label and (not best or rank > best[0]):
+                video[label] = (rank, f)
+        elif f.get('container') == 'm4a_dash' and (f.get('acodec') or '').startswith('mp4a.40.2'):
+            sound.append(f)
+    audio = max(sound, default=None, key=lambda f: (
+        f.get('language_preference') or -1, (f.get('audio_channels') or 2) <= 2, 'drc' not in f['format_id'], f.get('tbr') or 0))
+    return {k: f for k, (_, f) in sorted(video.items())}, audio
+
+
+def resolve(vid, old=None):
+    """Video bilgisini ve akış adreslerini alır. Adresler birkaç saat sonra eskir."""
+    with lock:
+        gate = opening.setdefault(vid, threading.Lock())
+    with gate:
+        item = streams.get(vid)
+        if item and item is not old and time.time() - item['at'] < 3 * 3600:
+            return item
+        options = {'quiet': True, 'no_warnings': True, 'logger': Quiet(), 'noplaylist': True,
+                   'js_runtimes': {'node': {}, 'deno': {}}, 'socket_timeout': 20}
+        with yt_dlp.YoutubeDL(options) as y:
+            info = y.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
+        if info.get('live_status') in LIVE:
+            raise Problem(NOT_YET)
+        video, audio = choose(info.get('formats') or [])
+        item = {'at': time.time(), 'title': info.get('title') or vid, 'channel': info.get('channel') or '',
+                'dur': info.get('duration') or 0, 'video': video, 'audio': audio, 'subs': pick_subs(info)}
+        with lock:
+            streams[vid] = item
+            for key in sorted(streams, key=lambda k: streams[k]['at'])[:-20]:
+                del streams[key]
+        return item
+
+
+def describe(vid):
+    item = resolve(vid)
+    if not item['video'] or not item['audio']:
+        return {'download': True}
+    return {'id': vid, 'title': item['title'], 'channel': item['channel'], 'dur': item['dur'],
+            'video': [{'q': q, 'codec': f['vcodec']} for q, f in item['video'].items()],
+            'audio': item['audio']['acodec'],
+            'subs': list(item['subs']), 'auto': [k for k, (_, auto) in item['subs'].items() if auto]}
+
+
+def read_part(vid, kind, first, last):
+    item = resolve(vid)
+    for attempt in range(2):
+        f = item['audio'] if kind == 'a' else item['video'].get(int(kind))
+        if not f:
+            return None, 0
+        last = min(last, f['filesize'] - 1)
+        headers = {**(f.get('http_headers') or {}), 'Range': f'bytes={first}-{last}'}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f['url'], headers=headers), timeout=20) as r:
+                return r.read(), f['filesize']
+        except urllib.error.HTTPError as err:
+            if err.code not in (403, 404, 410) or attempt:
+                raise
+            item = resolve(vid, old=item)      # adres eskimiş, yenisini al
 
 
 def fetch(job):
@@ -129,8 +212,8 @@ def fetch(job):
             info = y.extract_info('https://www.youtube.com/watch?v=' + vid, download=False)
             check()
             job['title'] = info.get('title') or vid
-            if info.get('live_status') in ('is_live', 'is_upcoming', 'post_live'):
-                raise Problem('Canlı yayın sürerken indirilemez. Bitince yeniden dene.')
+            if info.get('live_status') in LIVE:
+                raise Problem(NOT_YET)
             parts = info.get('requested_formats') or [info]
             job['_total'] = sum(f.get('filesize') or f.get('filesize_approx') or 0 for f in parts)
             if job['_total'] * 2 + 500_000_000 > shutil.disk_usage(HERE).free:
@@ -140,8 +223,8 @@ def fetch(job):
                 try:
                     with y.urlopen(url) as r:
                         data = r.read()
-                    if name.endswith('.vtt'):      # sola yapıştıran konum ayarlarını at
-                        data = re.sub(rb'(?m)^([\d:.]+ --> [\d:.]+)[^\r\n]*', rb'\1', data)
+                    if name.endswith('.vtt'):
+                        data = clean_vtt(data)
                     (DATA / name).write_bytes(data)
                     return True
                 except Exception:
@@ -280,7 +363,35 @@ class Handler(BaseHTTPRequestHandler):
             if file.is_file():
                 kind = 'image/jpeg' if file.suffix == '.jpg' else 'text/vtt; charset=utf-8'
                 return self.reply(200, file.read_bytes(), kind)
+        if m := re.fullmatch(r'/akis/([\w-]{11})/(a|\d{2,4}|tr\.vtt|en\.vtt)', path, re.ASCII):
+            return self.stream(m[1], m[2])
         self.reply(404, b'')
+
+    def stream(self, vid, kind):
+        if vid not in streams:                 # önce /api/open ile açılmış olmalı
+            return self.reply(404, b'')
+        try:
+            if kind.endswith('.vtt'):
+                found = resolve(vid)['subs'].get(kind[:2])
+                if not found:
+                    return self.reply(404, b'')
+                with urllib.request.urlopen(found[0], timeout=20) as r:
+                    return self.reply(200, clean_vtt(r.read()), 'text/vtt; charset=utf-8')
+            m = re.fullmatch(r'bytes=(\d+)-(\d+)', self.headers.get('Range') or '')
+            if not m or not 0 <= int(m[2]) - int(m[1]) < 64_000_000:
+                return self.reply(416, b'')
+            data, size = read_part(vid, kind, int(m[1]), int(m[2]))
+        except Exception as err:
+            return self.reply(502, explain(err).encode())
+        if data is None:
+            return self.reply(404, b'')
+        self.send_response(206)
+        self.send_header('Content-Type', 'audio/mp4' if kind == 'a' else 'video/mp4')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Content-Range', f'bytes {m[1]}-{int(m[1]) + len(data) - 1}/{size}')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
 
     def video(self, vid):
         with lock:
@@ -335,8 +446,13 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             vid = ''
         action = {'/api/get': start, '/api/cancel': cancel, '/api/delete': delete}.get(self.path)
-        if not action or not isinstance(vid, str) or not ID.fullmatch(vid):
+        if not (action or self.path == '/api/open') or not isinstance(vid, str) or not ID.fullmatch(vid):
             return self.json({'error': 'Geçersiz istek.'}, 400)
+        if self.path == '/api/open':
+            try:
+                return self.json(describe(vid))
+            except Exception as err:
+                return self.json({'error': explain(err)}, 502)
         try:
             action(vid)
         except PermissionError:
