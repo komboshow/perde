@@ -255,7 +255,7 @@ async function refresh(data) {
   clearTimeout(poll);
   try {
     data = data || await call('/api/state');
-    if (lost) { lost = false; say(); }
+    if (lost) { lost = false; say(); if (cur && cur.video && engine && engine.dead) stream(cur.id, v.currentTime, !v.paused); }
     videos = data.videos; jobs = data.jobs;
     $('disk').textContent = `Diskte ${mb(data.free)} boş`;
     drawJobs(); drawList(); draw();
@@ -426,7 +426,7 @@ function play() {                            // cur.q kalitesinde akışı kurar
   engine = new Stream([
     { url: base + x.q, mime: `video/mp4; codecs="${pic.codec}"` },
     { url: base + 'a', mime: `audio/mp4; codecs="${x.audio}"` }
-  ], e => { if (cur === x) say(`Video oynatılamadı. ${/^(Failed|NetworkError|dizin)/.test(e.message) ? '' : e.message}`.trim(), { bad: true, btn: 'İndirip izle', run: () => grab(x.id, v.currentTime) }); });
+  ], async e => { await refresh(); if (cur === x && !lost) say(`Video oynatılamadı. ${/^(Failed|NetworkError|dizin)/.test(e.message) ? '' : e.message}`.trim(), { bad: true, btn: 'İndirip izle', run: () => grab(x.id, v.currentTime) }); });
   v.src = engine.url;
 }
 function grab(id, t = 0) { wanted = { id, t: Math.floor(t) }; send('/api/get', { id }); }
